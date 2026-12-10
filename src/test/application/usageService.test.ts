@@ -6,7 +6,7 @@ import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 import { UsageApiError } from '../../application/errors';
 import type { AccessTokenProvider, Logger, UsageEstimator, UsageFetcher } from '../../application/ports';
-import { describeFailure, rateLimitBackoffSeconds, UsageService } from '../../application/usageService';
+import { describeFailure, formatRequestLine, rateLimitBackoffSeconds, UsageService } from '../../application/usageService';
 import type { LocalUsageEstimate, UsageSnapshot } from '../../domain/types';
 import { parseUsageResponse } from '../../domain/usageResponse';
 
@@ -34,12 +34,12 @@ interface Scenario {
   estimate?: LocalUsageEstimate;
 }
 
-function setup({ token = TOKEN, fetch, estimate }: Scenario) {
+function setup({ token = TOKEN, fetch, estimate, windowId }: Scenario & { windowId?: string }) {
   const log = new RecordingLogger();
   const credentials: AccessTokenProvider = { getAccessToken: async () => token || undefined };
   const api: UsageFetcher = { fetchUsage: fetch };
   const estimator: UsageEstimator = { estimateToday: async () => estimate };
-  return { log, service: new UsageService({ credentials, api, estimator, log }) };
+  return { log, service: new UsageService({ credentials, api, estimator, log, windowId }) };
 }
 
 describe('UsageService.resolve', () => {
@@ -175,5 +175,51 @@ describe('rateLimitBackoffSeconds', () => {
     assert.equal(rateLimitBackoffSeconds(new UsageApiError('x', 429)), 180);
     assert.equal(rateLimitBackoffSeconds(new UsageApiError('x', 500)), undefined);
     assert.equal(rateLimitBackoffSeconds(new Error('boom')), undefined);
+  });
+});
+
+describe('per-window request line', () => {
+  it('writes the window id and status 200 for a live answer', async () => {
+    const { log, service } = setup({ fetch: async () => LIVE, windowId: 'ab12cd34' });
+    await service.resolve(NOW);
+    assert.ok(log.lines.includes('request window=ab12cd34 status=200 retry_after=-'));
+  });
+
+  it('writes status and Retry-After for a rate limit, including a zero', async () => {
+    const { log, service } = setup({
+      fetch: async () => {
+        throw new UsageApiError('HTTP 429: slow down', 429, 0);
+      },
+      estimate: ESTIMATE,
+      windowId: 'ef56ab78',
+    });
+    await service.resolve(NOW);
+    assert.ok(log.lines.includes('request window=ef56ab78 status=429 retry_after=0'));
+  });
+
+  it('writes status=error for a failure without an HTTP status, and - without a window id', async () => {
+    const { log, service } = setup({
+      fetch: async () => {
+        throw new Error('socket hang up');
+      },
+    });
+    await service.resolve(NOW);
+    assert.ok(log.lines.includes('request window=- status=error retry_after=-'));
+  });
+
+  it('never puts the token in a request line', async () => {
+    const { log, service } = setup({
+      fetch: async () => {
+        throw new UsageApiError(`HTTP 500`, 500);
+      },
+      windowId: 'w1',
+    });
+    await service.resolve(NOW);
+    assert.ok(log.lines.every((line) => !line.includes(TOKEN)));
+  });
+
+  it('formats lines with a fixed key order', () => {
+    assert.equal(formatRequestLine('x', '503', 30), 'request window=x status=503 retry_after=30');
+    assert.equal(formatRequestLine(undefined, '200'), 'request window=- status=200 retry_after=-');
   });
 });
