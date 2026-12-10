@@ -29,6 +29,12 @@ export interface UsageServiceDeps {
   readonly api: UsageFetcher;
   readonly estimator: UsageEstimator;
   readonly log: Logger;
+  /**
+   * Short random id for this VS Code window, written on every request line so the log can
+   * tell windows apart. Each window runs its own extension host and polls on its own, so
+   * several open windows share one rate limit; this id is how that can be checked in the log.
+   */
+  readonly windowId?: string;
 }
 
 /** Turns credentials, the usage endpoint and local logs into a single {@link UsageState}. */
@@ -45,7 +51,7 @@ export class UsageService {
    * @param now - Reference time for `fetchedAt` and the local estimate; injectable for tests.
    */
   async resolve(now: Date = new Date()): Promise<UsageState> {
-    const { credentials, api, estimator, log } = this.deps;
+    const { credentials, api, estimator, log, windowId } = this.deps;
 
     const token = await credentials.getAccessToken();
     if (!token) {
@@ -57,6 +63,7 @@ export class UsageService {
     let retryAfterSeconds: number | undefined;
     try {
       const snapshot = await api.fetchUsage(token);
+      log.info(formatRequestLine(windowId, '200'));
       if (hasAnyWindow(snapshot)) return { kind: 'live', snapshot, fetchedAt: now };
       reason = 'usage endpoint returned an unrecognised response';
       log.warn(
@@ -65,6 +72,13 @@ export class UsageService {
     } catch (err) {
       reason = describeFailure(err);
       retryAfterSeconds = rateLimitBackoffSeconds(err);
+      log.info(
+        formatRequestLine(
+          windowId,
+          err instanceof UsageApiError && err.status !== undefined ? String(err.status) : 'error',
+          err instanceof UsageApiError ? err.retryAfterSeconds : undefined,
+        ),
+      );
       const retryAfter =
         err instanceof UsageApiError && err.retryAfterSeconds !== undefined
           ? ` (Retry-After: ${err.retryAfterSeconds}s)`
@@ -77,6 +91,25 @@ export class UsageService {
       ? { kind: 'fallback', estimate, reason, retryAfterSeconds }
       : { kind: 'error', message: reason, retryAfterSeconds };
   }
+}
+
+/**
+ * One machine-readable line per usage request, for diagnosing rate limits across windows.
+ *
+ * Format: `request window=<id> status=<code|error> retry_after=<seconds|->`. The log's own
+ * timestamp gives the time. Contains no token and no response body.
+ *
+ * @param windowId - This window's id, or `-` when none was supplied.
+ * @param status - HTTP status as text, or `error` for a network or parse failure.
+ * @param retryAfterSeconds - The server's `Retry-After`, if it sent one.
+ */
+export function formatRequestLine(
+  windowId: string | undefined,
+  status: string,
+  retryAfterSeconds?: number,
+): string {
+  const retry = retryAfterSeconds === undefined ? '-' : String(retryAfterSeconds);
+  return `request window=${windowId ?? '-'} status=${status} retry_after=${retry}`;
 }
 
 /**

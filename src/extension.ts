@@ -2,6 +2,7 @@
  * @file VS Code entry point and composition root: builds each layer's objects and connects them.
  */
 
+import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import { RefreshPolicy } from './application/refreshPolicy';
 import { UsageService } from './application/usageService';
@@ -36,6 +37,7 @@ export function activate(context: vscode.ExtensionContext): void {
     api: new UsageApiClient(),
     estimator: new LocalUsageEstimator(),
     log,
+    windowId: randomUUID().slice(0, 8),
   });
   const policy = new RefreshPolicy(context.globalState);
   const controller = new UsageController({ service, policy, statusBar, log });

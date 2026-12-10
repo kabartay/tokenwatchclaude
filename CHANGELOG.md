@@ -6,6 +6,13 @@ All notable changes to Tokenwatch. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- One log line per usage request: `request window=<id> status=<code|error> retry_after=<s|->`.
+  The id is random per VS Code window, so the log can show whether several open windows,
+  each polling on its own, share the endpoint's rate limit. No token or response body is
+  logged.
+
 ## [1.0.3] — 2026-10-09
 
 ### Added

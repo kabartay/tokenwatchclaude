@@ -90,9 +90,14 @@ The item sits at the right end of the status bar.
 
   ```text
   2026-10-07 23:49:52.876 [info] Tokenwatch 0.5.1 activated
+  2026-10-07 23:49:52.901 [info] request window=3f9c1a0e status=200 retry_after=-
   2026-10-07 23:49:52.903 [info] 5h 25% ↻1h 50m · wk 44% · ctx: 63%
   2026-10-07 23:49:53.995 [info] 5h 25% ↻1h 50m · wk 44% · ctx: 63%
   ```
+
+  Each `request` line names a random id for the window that sent it, so with several windows
+  open you can see whether they share the endpoint's rate limit (a `status=429` shortly after
+  another window's request).
 
 | Colour | When |
 | --- | --- |
